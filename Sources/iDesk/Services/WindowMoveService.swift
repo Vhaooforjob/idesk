@@ -159,7 +159,33 @@ private final class SkyLightWindowSystem: WindowMoveSystem {
         return unsafeBitCast(address, to: T.self)
     }
 
+    /// Every question here waits for another app to answer, so the scan of
+    /// all windows runs on this queue. On the main thread one frozen app
+    /// would freeze iDesk's own windows with it.
+    private static let scanQueue = DispatchQueue(label: "dev.idesk.window-scan", qos: .userInitiated)
+    /// How long the scan waits for one answer.
+    nonisolated private static let scanTimeout: Float = 0.2
+
+    /// What the scan needs from an app, read on the main thread.
+    private struct AppToScan: Sendable {
+        let processID: pid_t
+        let name: String
+        let bundleID: String?
+    }
+
+    /// Set when the task waiting for a scan is cancelled.
+    private final class ScanCancellation: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+        var isCancelled: Bool { lock.withLock { cancelled } }
+        func cancel() { lock.withLock { cancelled = true } }
+    }
+
     private func attribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {
+        Self.attribute(name, of: element)
+    }
+
+    nonisolated private static func attribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
         return value
@@ -198,31 +224,73 @@ private final class SkyLightWindowSystem: WindowMoveSystem {
             as? [[String: Any]] ?? []
         let ids = visible.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
         let order = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        var result: [WindowListEntry] = []
-        for app in NSWorkspace.shared.runningApplications
-            where app.activationPolicy == .regular && app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-            try Task.checkCancellation()
-            await Task.yield()
-            let application = AXUIElementCreateApplication(app.processIdentifier)
-            AXUIElementSetMessagingTimeout(application, 0.2)
-            guard let windows = attribute(kAXWindowsAttribute, of: application) as? [AXUIElement] else { continue }
-            for element in windows {
-                var id: CGWindowID = 0
-                guard windowID(element, &id) == .success, id != 0,
-                      (try? checkWindow(element, allowMinimized: true)) != nil else { continue }
-                let name = app.localizedName ?? String(localized: "Application")
-                let title = (attribute(kAXTitleAttribute, of: element) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                result.append(WindowListEntry(id: id, processID: app.processIdentifier, appName: name,
-                    title: title.flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "Untitled Window"), icon: app.icon, bundleID: app.bundleIdentifier, frame: frame(of: element), isMinimized: attribute(kAXMinimizedAttribute, of: element) as? Bool == true))
+        let running = NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        }
+        let apps = running.map {
+            AppToScan(processID: $0.processIdentifier, name: $0.localizedName ?? String(localized: "Application"), bundleID: $0.bundleIdentifier)
+        }
+        let untitled = String(localized: "Untitled Window")
+        let cancellation = ScanCancellation()
+        var result = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                Self.scanQueue.async {
+                    var found: [WindowListEntry] = []
+                    for app in apps where !cancellation.isCancelled {
+                        found += Self.windows(of: app, untitled: untitled, windowID: windowID)
+                    }
+                    continuation.resume(returning: found)
+                }
             }
+        } onCancel: {
+            cancellation.cancel()
+        }
+        try Task.checkCancellation()
+        let icons = Dictionary(running.map { ($0.processIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
+        for (pid, indices) in Dictionary(grouping: result.indices, by: { result[$0].processID }) {
+            let icon = icons[pid]?.icon
+            for index in indices { result[index].icon = icon }
         }
         return result.sorted { order[$0.id, default: .max] < order[$1.id, default: .max] }
     }
 
+    /// The regular windows of one app. An app that stops answering is left
+    /// at its first missed answer instead of being asked about every window.
+    nonisolated private static func windows(of app: AppToScan, untitled: String, windowID: WindowID) -> [WindowListEntry] {
+        let application = AXUIElementCreateApplication(app.processID)
+        AXUIElementSetMessagingTimeout(application, scanTimeout)
+        guard let windows = attribute(kAXWindowsAttribute, of: application) as? [AXUIElement] else { return [] }
+        let names = [kAXSubroleAttribute, "AXFullScreen", kAXMinimizedAttribute, kAXTitleAttribute, kAXPositionAttribute, kAXSizeAttribute]
+        var result: [WindowListEntry] = []
+        for element in windows {
+            // The app's timeout does not carry over to its windows, which
+            // would otherwise wait for the much longer system default.
+            AXUIElementSetMessagingTimeout(element, scanTimeout)
+            var id: CGWindowID = 0
+            guard windowID(element, &id) == .success, id != 0 else { continue }
+            // One question for everything; an attribute the window does not
+            // have comes back as an error value and fails its cast below.
+            var copied: CFArray?
+            let answer = AXUIElementCopyMultipleAttributeValues(element, names as CFArray, AXCopyMultipleAttributeOptions(), &copied)
+            if answer == .cannotComplete { return result }
+            guard answer == .success, let values = copied as? [AnyObject], values.count == names.count,
+                  values[0] as? String == kAXStandardWindowSubrole, values[1] as? Bool != true else { continue }
+            let title = (values[3] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            result.append(WindowListEntry(id: id, processID: app.processID, appName: app.name, title: title.isEmpty ? untitled : title,
+                                          bundleID: app.bundleID, frame: frame(position: values[4], size: values[5]),
+                                          isMinimized: values[2] as? Bool == true))
+        }
+        return result
+    }
+
     private func frame(of element: AXUIElement) -> CGRect? {
         guard let position = attribute(kAXPositionAttribute, of: element),
-              let size = attribute(kAXSizeAttribute, of: element),
-              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+              let size = attribute(kAXSizeAttribute, of: element) else { return nil }
+        return Self.frame(position: position, size: size)
+    }
+
+    nonisolated private static func frame(position: CFTypeRef, size: CFTypeRef) -> CGRect? {
+        guard CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
         var point = CGPoint.zero
         var dimensions = CGSize.zero
         guard AXValueGetValue(unsafeBitCast(position, to: AXValue.self), .cgPoint, &point),

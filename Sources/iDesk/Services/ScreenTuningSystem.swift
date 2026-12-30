@@ -9,7 +9,7 @@ protocol ScreenTuningSystem: AnyObject {
     func identifier(for id: CGDirectDisplayID) -> String?
     /// Looks for the DDC channels of these screens. Call after screens are
     /// plugged in or woken.
-    func prepareHardware(for ids: [CGDirectDisplayID])
+    func prepareHardware(for ids: [CGDirectDisplayID]) async
     /// The screen's own backlight, or nil when it does not answer.
     func hardwareBrightness(of id: CGDirectDisplayID) async -> DDCBus.Level?
     func setHardwareBrightness(_ value: Int, of id: CGDirectDisplayID) async -> Bool
@@ -41,8 +41,11 @@ final class LiveScreenTuningSystem: ScreenTuningSystem {
         return CFUUIDCreateString(nil, uuid) as String?
     }
 
-    func prepareHardware(for ids: [CGDirectDisplayID]) {
-        let all = DDCBus.channels()
+    func prepareHardware(for ids: [CGDirectDisplayID]) async {
+        // Walks the whole device registry, so not on the main thread.
+        let all = await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: DDCBus.channels()) }
+        }
         let screens = ids.map { DDCBus.Screen(id: $0, vendor: UInt16(truncatingIfNeeded: CGDisplayVendorNumber($0)),
                                               model: UInt16(truncatingIfNeeded: CGDisplayModelNumber($0))) }
         let matches = DDCBus.match(screens: screens, channels: all.map { ($0.vendor, $0.model) })

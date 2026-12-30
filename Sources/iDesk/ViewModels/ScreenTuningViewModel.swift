@@ -124,7 +124,8 @@ final class ScreenTuningViewModel: ObservableObject {
         generation += 1
         let current = generation
         let candidates = externals
-        system.prepareHardware(for: candidates.map(\.id))
+        await system.prepareHardware(for: candidates.map(\.id))
+        guard current == generation else { return }
         var result: [Screen] = []
         for display in candidates {
             let uuid = system.identifier(for: display.id)
@@ -140,7 +141,14 @@ final class ScreenTuningViewModel: ObservableObject {
             }
         }
         guard current == generation else { return }
-        screens = result
+        // Keep the known color modes until they are read again, so the
+        // picker does not vanish and come back each time the tab opens.
+        for index in result.indices where result[index].usesHardware {
+            guard let known = screens.first(where: { $0.id == result[index].id && $0.uuid == result[index].uuid }) else { continue }
+            result[index].colorPresets = known.colorPresets
+            result[index].colorPreset = known.colorPreset
+        }
+        if screens != result { screens = result }
         for screen in result { applyColors(of: screen) }
         // Screens that went away have nothing left to restore.
         tinted.formIntersection(result.map(\.id))
@@ -209,7 +217,8 @@ final class ScreenTuningViewModel: ObservableObject {
     }
 
     func refreshNightShift() {
-        nightShift = system.nightShiftStatus()
+        let status = system.nightShiftStatus()
+        if status != nightShift { nightShift = status }
     }
 
     // MARK: Intents

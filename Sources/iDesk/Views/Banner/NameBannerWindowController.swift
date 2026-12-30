@@ -23,10 +23,11 @@ final class NameBannerWindowController {
         panel.contentView = host
 
         viewModel.$screen
-            .compactMap { $0 }
-            .sink { [weak self] screen in
-                guard let self, self.panel.frame != screen.visibleFrame else { return }
-                self.panel.setFrame(screen.visibleFrame, display: false)
+            .combineLatest(viewModel.$style)
+            .sink { [weak self] screen, style in
+                guard let self, let screen else { return }
+                let frame = Self.frame(for: style, in: screen.visibleFrame)
+                if self.panel.frame != frame { self.panel.setFrame(frame, display: false) }
             }
             .store(in: &cancellables)
         viewModel.$isPresented
@@ -35,5 +36,15 @@ final class NameBannerWindowController {
                 if presented { self?.panel.orderFrontRegardless() } else { self?.panel.orderOut(nil) }
             }
             .store(in: &cancellables)
+    }
+
+    /// Only as large as the banner with its swing and shadow. A see-through
+    /// panel over the whole screen makes the window server blend all of it
+    /// while the desktop just arrived on is still drawing.
+    static func frame(for style: NameBannerStyle, in visible: NSRect) -> NSRect {
+        let width = min(720, visible.width)
+        let height = min(style == .pill ? 220 : 320, visible.height)
+        let y = style == .pill ? visible.maxY - visible.height * 0.42 - height / 2 : visible.maxY - height
+        return NSRect(x: visible.midX - width / 2, y: y, width: width, height: height)
     }
 }

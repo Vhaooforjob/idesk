@@ -30,9 +30,12 @@ final class DesktopLineWindowController {
     /// Always Show: hidden on purpose with the shortcut or the menu.
     private var hiddenByUser = false
     private var isPresent = false
+    private var panelRemoval: DispatchWorkItem?
 
     private static let revealDelay: TimeInterval = 0.25
     private static let retractDelay: TimeInterval = 0.5
+    /// A little more than the slide-up animation takes.
+    private static let slideUpTime: TimeInterval = 0.35
 
     init(viewModel: DesktopLineViewModel) {
         self.viewModel = viewModel
@@ -87,6 +90,7 @@ final class DesktopLineWindowController {
     deinit {
         dwellTimer?.invalidate()
         pointerUpdate?.cancel()
+        panelRemoval?.cancel()
         for monitor in pointerMonitors + clickMonitors { NSEvent.removeMonitor(monitor) }
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
     }
@@ -114,20 +118,33 @@ final class DesktopLineWindowController {
 
     // MARK: Showing and hiding
 
-    /// Orders the panel out over full screen apps, and back in after.
+    /// The panel stays away over full screen apps.
     private func refreshPresence() {
         let blocked = panel.screen.map(viewModel.isFullScreen) ?? false
         if blocked {
             guard isPresent else { return }
             isPresent = false
             setRevealed(false)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                guard let self, !self.isPresent else { return }
+        } else {
+            isPresent = true
+        }
+    }
+
+    /// The panel is only on screen while the line is down. Left there empty
+    /// it would still be a see-through layer over every app, which the
+    /// window server blends with whatever plays underneath, video included.
+    private func updatePanel(revealed: Bool) {
+        panelRemoval?.cancel()
+        panelRemoval = nil
+        if revealed {
+            if !panel.isVisible { panel.orderFrontRegardless() }
+        } else if panel.isVisible {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, !self.viewModel.isRevealed else { return }
                 self.panel.orderOut(nil)
             }
-        } else if !isPresent {
-            isPresent = true
-            panel.orderFrontRegardless()
+            panelRemoval = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.slideUpTime, execute: work)
         }
     }
 
@@ -143,6 +160,7 @@ final class DesktopLineWindowController {
     }
 
     private func setRevealed(_ revealed: Bool) {
+        updatePanel(revealed: revealed)
         viewModel.setRevealed(revealed)
         hotZoneSince = nil
         awaySince = nil

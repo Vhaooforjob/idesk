@@ -223,7 +223,7 @@ struct LineDecor: View {
     let width: CGFloat
     let cardXs: [CGFloat]
     let cardHalfWidth: CGFloat
-    let time: Double
+    let clock: LineClock
 
     var body: some View {
         Group {
@@ -232,11 +232,11 @@ struct LineDecor: View {
                 Rope(path: ropePath, color: Color(white: 0.55))
             case .bunting:
                 ZStack {
-                    Canvas { context, _ in drawPennants(in: &context) }
+                    Ticking(clock: clock) { time in Canvas { context, _ in drawPennants(in: &context, time: time) } }
                     Rope(path: ropePath, color: Color(red: 0.82, green: 0.74, blue: 0.62))
                 }
             case .fairyLights:
-                Canvas { context, _ in drawLights(in: &context) }
+                Ticking(clock: clock) { time in Canvas { context, _ in drawLights(in: &context, time: time) } }
             case .rail:
                 Rail(width: width)
             case .strings, .frames:
@@ -262,7 +262,7 @@ struct LineDecor: View {
         cardXs.contains { abs($0 - x) < cardHalfWidth + 6 }
     }
 
-    private func drawPennants(in context: inout GraphicsContext) {
+    private func drawPennants(in context: inout GraphicsContext, time: Double) {
         let flutterSpeed = sway == .windy ? 3.4 : 1.6
         let flutterSize = sway == .windy ? 0.24 : (sway == .gentle ? 0.08 : 0)
         var index = 0
@@ -292,7 +292,7 @@ struct LineDecor: View {
         }
     }
 
-    private func drawLights(in context: inout GraphicsContext) {
+    private func drawLights(in context: inout GraphicsContext, time: Double) {
         context.stroke(ropePath, with: .color(Color(red: 0.12, green: 0.2, blue: 0.14).opacity(0.85)), lineWidth: 1.3)
         var bulbs: [(CGPoint, Color, Double)] = []
         var index = 0
@@ -388,22 +388,22 @@ private struct Rail: View {
 /// particle is a pure function of time, so nothing needs to be stored.
 struct ParticleLayer: View {
     let style: ParticleStyle
-    let time: Double
+    let clock: LineClock
 
     var body: some View {
         if style == .none {
             Color.clear
         } else {
-            Canvas { context, size in
+            Ticking(clock: clock) { time in Canvas { context, size in
                 context.addFilter(.shadow(color: .black.opacity(0.22), radius: 1, y: 0.5))
                 switch style {
-                case .snow: drawFalling(in: &context, size: size, count: 46, speed: 12...34, drift: 10, kind: .snow)
-                case .petals: drawFalling(in: &context, size: size, count: 26, speed: 10...24, drift: 18, kind: .petal)
-                case .leaves: drawFalling(in: &context, size: size, count: 22, speed: 14...30, drift: 26, kind: .leaf)
-                case .sparkles: drawSparkles(in: &context, size: size)
+                case .snow: drawFalling(in: &context, size: size, count: 46, speed: 12...34, drift: 10, kind: .snow, time: time)
+                case .petals: drawFalling(in: &context, size: size, count: 26, speed: 10...24, drift: 18, kind: .petal, time: time)
+                case .leaves: drawFalling(in: &context, size: size, count: 22, speed: 14...30, drift: 26, kind: .leaf, time: time)
+                case .sparkles: drawSparkles(in: &context, size: size, time: time)
                 case .none: break
                 }
-            }
+            } }
             .mask(LinearGradient(stops: [
                 .init(color: .black, location: 0),
                 .init(color: .black, location: 0.65),
@@ -421,7 +421,7 @@ struct ParticleLayer: View {
     }
 
     private func drawFalling(in context: inout GraphicsContext, size: CGSize, count: Int,
-                             speed: ClosedRange<Double>, drift: Double, kind: Kind) {
+                             speed: ClosedRange<Double>, drift: Double, kind: Kind, time: Double) {
         let height = Double(size.height) + 20
         let width = Double(size.width)
         guard width > 0 else { return }
@@ -454,7 +454,7 @@ struct ParticleLayer: View {
         }
     }
 
-    private func drawSparkles(in context: inout GraphicsContext, size: CGSize) {
+    private func drawSparkles(in context: inout GraphicsContext, size: CGSize, time: Double) {
         for i in 0..<30 {
             let x = random(i, 0) * Double(size.width)
             let y = 6 + random(i, 1) * Double(size.height) * 0.7

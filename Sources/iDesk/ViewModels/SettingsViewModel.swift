@@ -4,13 +4,19 @@ import Combine
 /// Everything the Settings window edits and shows.
 @MainActor
 final class SettingsViewModel: ObservableObject {
-    struct DesktopRow: Identifiable {
+    struct DesktopRow: Identifiable, Equatable {
         let space: DesktopSpace
         let thumbnail: NSImage?
+        var previewDate: Date?
+        var canDelete = false
         var id: String { space.id }
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.space == rhs.space && lhs.thumbnail === rhs.thumbnail && lhs.previewDate == rhs.previewDate && lhs.canDelete == rhs.canDelete
+        }
     }
 
-    struct DesktopGroup: Identifiable {
+    struct DesktopGroup: Identifiable, Equatable {
         let id: String
         let title: String
         let rows: [DesktopRow]
@@ -99,13 +105,18 @@ final class SettingsViewModel: ObservableObject {
 
     func updateDesktopGroups() {
         let groups = desktops.spacesByDisplay
-        desktopGroups = groups.enumerated().map { index, group in
+        let fresh = groups.enumerated().map { index, group in
             DesktopGroup(
                 id: group.displayID,
                 title: groups.count > 1 ? String(localized: "Display \(index + 1)") : String(localized: "Desktops"),
-                rows: group.spaces.map { DesktopRow(space: $0, thumbnail: desktops.thumbnail(for: $0)) }
+                rows: group.spaces.map {
+                    DesktopRow(space: $0, thumbnail: desktops.thumbnail(for: $0), previewDate: desktops.previewDate(for: $0),
+                               canDelete: desktops.canDelete($0))
+                }
             )
         }
+        // Every setting change ends up here; redraw only for real ones.
+        if fresh != desktopGroups { desktopGroups = fresh }
     }
 
     /// What the name field shows: the custom name, or empty for the default.

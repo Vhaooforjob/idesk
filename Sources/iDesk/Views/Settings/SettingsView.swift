@@ -1,38 +1,61 @@
 import AppKit
 import SwiftUI
 
-struct SettingsView: View {
-    @ObservedObject var viewModel: SettingsViewModel
+/// The tabs of the Settings window, each in a hosting view of its own.
+///
+/// SwiftUI's TabView measures the tab bar and every open tab again whenever
+/// anything in one of them moves, so the swaying line in Look kept a third
+/// of a CPU core busy. Here a tab only ever redraws itself, only the
+/// selected one is in the window, and each keeps what was typed into it.
+@MainActor
+final class SettingsTabViewController: NSTabViewController {
+    init(viewModel: SettingsViewModel) {
+        super.init(nibName: nil, bundle: nil)
+        tabStyle = .segmentedControlOnTop
+        transitionOptions = []
+        add(String(localized: "Desktops"), "rectangle.on.rectangle", viewModel) { DesktopsTab(viewModel: viewModel) }
+        add(String(localized: "Look"), "sparkles", viewModel) { LookTab(viewModel: viewModel) }
+        add(String(localized: "Screens"), "display.2", viewModel) { ScreensTab(viewModel: viewModel.screens, tuning: viewModel.tuning) }
+        add(String(localized: "Presets"), "slider.horizontal.3", viewModel) { PresetsTab(viewModel: viewModel.presets, displays: viewModel.screens) }
+        add(String(localized: "Rules"), "arrow.triangle.branch", viewModel) { AutomationTab(viewModel: viewModel) }
+        add(String(localized: "Workspace"), "wrench.and.screwdriver", viewModel) {
+            WorkspaceToolsTab(model: viewModel, journal: viewModel.journal, updates: viewModel.updates)
+        }
+        add(String(localized: "General"), "gearshape", viewModel) { GeneralTab(viewModel: viewModel) }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func add<Content: View>(_ title: String, _ symbol: String, _ viewModel: SettingsViewModel, @ViewBuilder content: () -> Content) {
+        let host = NSHostingController(rootView: SettingsPage(viewModel: viewModel, content: content()))
+        // The window sets the size; measuring the tab for it is wasted work.
+        host.sizingOptions = []
+        let item = NSTabViewItem(viewController: host)
+        item.label = title
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        addTabViewItem(item)
+    }
+}
+
+/// One tab with the note about unsaved settings under it.
+private struct SettingsPage<Content: View>: View {
+    let viewModel: SettingsViewModel
+    let content: Content
+    @State private var saveError: String?
 
     var body: some View {
-        TabView {
-            DesktopsTab(viewModel: viewModel)
-                .tabItem { Label("Desktops", systemImage: "rectangle.on.rectangle") }
-            LookTab(viewModel: viewModel)
-                .tabItem { Label("Look", systemImage: "sparkles") }
-            ScreensTab(viewModel: viewModel.screens, tuning: viewModel.tuning)
-                .tabItem { Label("Screens", systemImage: "display.2") }
-            PresetsTab(viewModel: viewModel.presets, displays: viewModel.screens)
-                .tabItem { Label("Presets", systemImage: "slider.horizontal.3") }
-            AutomationTab(viewModel: viewModel)
-                .tabItem { Label("Rules", systemImage: "arrow.triangle.branch") }
-            WorkspaceToolsTab(model: viewModel, journal: viewModel.journal, updates: viewModel.updates)
-                .tabItem { Label("Workspace", systemImage: "wrench.and.screwdriver") }
-            GeneralTab(viewModel: viewModel)
-                .tabItem { Label("General", systemImage: "gearshape") }
-        }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .safeAreaInset(edge: .bottom) {
-            if let error = viewModel.saveError {
-                HStack {
-                    Text(String(localized: "Settings could not be saved") + ": " + error).foregroundStyle(.red)
-                    Button("Retry", action: viewModel.retrySave)
-                }.padding(8)
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .bottom) {
+                if let saveError {
+                    HStack {
+                        Text(String(localized: "Settings could not be saved") + ": " + saveError).foregroundStyle(.red)
+                        Button("Retry", action: viewModel.retrySave)
+                    }.padding(8)
+                }
             }
-        }
-        .padding(16)
-        .frame(minWidth: 680, minHeight: 520)
-        .onAppear { viewModel.refresh() }
+            .padding(12)
+            .onReceive(viewModel.$saveError) { saveError = $0 }
     }
 }
 
@@ -47,27 +70,42 @@ private struct DesktopsTab: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            List {
-                ForEach(viewModel.desktopGroups) { display in
-                    Section {
-                        ForEach(display.rows) { row in
-                            DesktopRowView(row: row, viewModel: viewModel)
-                        }
-                    } header: {
-                        HStack {
-                            Text(display.title)
-                            Spacer()
-                            Button {
-                                viewModel.addDesktop(to: display)
-                            } label: {
-                                Label("Add Desktop", systemImage: "plus")
+            // Only the rows in view are built: a List lays out every desktop,
+            // with all its pickers, each time the tab opens.
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
+                    ForEach(viewModel.desktopGroups) { display in
+                        Section {
+                            ForEach(Array(display.rows.enumerated()), id: \.element.id) { index, row in
+                                DesktopRowView(row: row, values: .init(viewModel, row.space), viewModel: viewModel)
+                                    .equatable()
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(index.isMultiple(of: 2) ? Color.clear : Color.primary.opacity(0.04),
+                                                in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .padding(.horizontal, 6)
                             }
-                            .buttonStyle(.borderless)
+                        } header: {
+                            HStack {
+                                Text(display.title).font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+                                Spacer()
+                                Button {
+                                    viewModel.addDesktop(to: display)
+                                } label: {
+                                    Label("Add Desktop", systemImage: "plus")
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 7)
+                            .background(Color(nsColor: .textBackgroundColor))
+                            .overlay(alignment: .bottom) { Divider() }
                         }
                     }
                 }
+                .padding(.bottom, 6)
             }
-            .listStyle(.inset(alternatesRowBackgrounds: true))
+            .background(Color(nsColor: .textBackgroundColor))
             HStack {
                 Button("Refresh Current Previews") { viewModel.refreshPreviews() }
                     .disabled(!viewModel.settings.showsPreviews)
@@ -81,15 +119,44 @@ private struct DesktopsTab: View {
     }
 }
 
-private struct DesktopRowView: View {
+/// One desktop. It is drawn again only when something it shows changed, so
+/// typing in one row does not rebuild the pickers of all the others.
+private struct DesktopRowView: View, Equatable {
+    /// The settings of this desktop.
+    struct Values: Equatable {
+        let name: String
+        let appearance: DesktopAppearance
+        let hotkey: String
+        let isPrivate: Bool
+        let organization: DesktopOrganization
+        let shortcutError: String?
+
+        @MainActor
+        init(_ viewModel: SettingsViewModel, _ space: DesktopSpace) {
+            let settings = viewModel.settings
+            name = settings.names[space.id] ?? ""
+            appearance = settings.appearances[space.id] ?? DesktopAppearance()
+            hotkey = settings.desktopHotkeys[space.id] ?? ""
+            isPrivate = settings.privateDesktopIDs.contains(space.id)
+            organization = settings.workspace.organization[space.id] ?? DesktopOrganization()
+            shortcutError = viewModel.shortcutErrors[.desktop(space.id)]
+        }
+    }
+
     let row: SettingsViewModel.DesktopRow
-    @ObservedObject var viewModel: SettingsViewModel
+    let values: Values
+    /// For changes only; what is shown comes from `row` and `values`.
+    let viewModel: SettingsViewModel
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.row == rhs.row && lhs.values == rhs.values
+    }
 
     private var space: DesktopSpace { row.space }
 
     private var name: Binding<String> {
         Binding(
-            get: { viewModel.customName(for: space) },
+            get: { values.name },
             set: { viewModel.setCustomName($0, for: space) }
         )
     }
@@ -124,13 +191,13 @@ private struct DesktopRowView: View {
                     .textFieldStyle(.roundedBorder)
                 HStack {
                     Picker("Color", selection: Binding(
-                        get: { viewModel.settings.appearances[space.id]?.color ?? .accent },
+                        get: { values.appearance.color },
                         set: { viewModel.settings.appearances[space.id, default: DesktopAppearance()].color = $0 }
                     )) {
                         ForEach(DesktopColor.allCases) { Text($0.title).tag($0) }
                     }.frame(width: 150)
                     Picker("Icon", selection: Binding(
-                        get: { viewModel.settings.appearances[space.id]?.symbol ?? "rectangle.on.rectangle" },
+                        get: { values.appearance.symbol },
                         set: { viewModel.settings.appearances[space.id, default: DesktopAppearance()].symbol = $0 }
                     )) {
                         ForEach(DesktopAppearance.symbols, id: \.self) { Image(systemName: $0).tag($0) }
@@ -138,21 +205,21 @@ private struct DesktopRowView: View {
                 }
                 HStack {
                     ShortcutRecorder(value: Binding(
-                        get: { viewModel.settings.desktopHotkeys[space.id] ?? "" },
+                        get: { values.hotkey },
                         set: { viewModel.settings.desktopHotkeys[space.id] = $0.isEmpty ? nil : $0 }
                     )).frame(width: 145, height: 24).accessibilityLabel("Desktop shortcut")
                     Toggle("Private preview", isOn: Binding(
-                        get: { viewModel.settings.privateDesktopIDs.contains(space.id) },
+                        get: { values.isPrivate },
                         set: { if $0 { viewModel.settings.privateDesktopIDs.insert(space.id) } else { viewModel.settings.privateDesktopIDs.remove(space.id) } }
                     )).toggleStyle(.checkbox)
                 }
                 HStack {
-                    TextField("Group", text: Binding(get: { viewModel.settings.workspace.organization[space.id]?.group ?? "" }, set: { viewModel.settings.workspace.organization[space.id, default: DesktopOrganization()].group = $0 }))
-                    TextField("Tags", text: Binding(get: { viewModel.settings.workspace.organization[space.id]?.tags ?? "" }, set: { viewModel.settings.workspace.organization[space.id, default: DesktopOrganization()].tags = $0 }))
-                    Toggle("Favorite", isOn: Binding(get: { viewModel.settings.workspace.organization[space.id]?.favorite ?? false }, set: { viewModel.settings.workspace.organization[space.id, default: DesktopOrganization()].favorite = $0 })).toggleStyle(.checkbox)
+                    TextField("Group", text: Binding(get: { values.organization.group }, set: { viewModel.settings.workspace.organization[space.id, default: DesktopOrganization()].group = $0 }))
+                    TextField("Tags", text: Binding(get: { values.organization.tags }, set: { viewModel.settings.workspace.organization[space.id, default: DesktopOrganization()].tags = $0 }))
+                    Toggle("Favorite", isOn: Binding(get: { values.organization.favorite }, set: { viewModel.settings.workspace.organization[space.id, default: DesktopOrganization()].favorite = $0 })).toggleStyle(.checkbox)
                 }
-                if let error = viewModel.shortcutErrors[.desktop(space.id)] { Text(error).font(.caption).foregroundStyle(.red) }
-                if let date = viewModel.previewDate(for: space) {
+                if let error = values.shortcutError { Text(error).font(.caption).foregroundStyle(.red) }
+                if let date = row.previewDate {
                     Text("Captured \(date.formatted(date: .abbreviated, time: .shortened))")
                         .font(.caption2).foregroundStyle(.secondary)
                 } else {
@@ -173,7 +240,7 @@ private struct DesktopRowView: View {
                 Image(systemName: "trash")
             }
             .help(Text("Delete Desktop…"))
-            .disabled(!viewModel.canDelete(space))
+            .disabled(!row.canDelete)
         }
         .padding(.vertical, 4)
     }

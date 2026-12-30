@@ -39,10 +39,17 @@ struct DesktopLineView: View {
     /// The Settings preview keeps the line down and never tucks it away.
     private var revealed: Bool { viewModel.isPreview || viewModel.isRevealed }
 
-    /// Only redraw every frame when something actually moves on its own.
-    private var animates: Bool {
-        isVisible && screenAwake && viewModel.isRenderingEnabled && !reduceMotion && revealed && (viewModel.look.sway != .still || viewModel.look.particles != .none
-            || viewModel.look.style == .fairyLights || viewModel.look.style == .bunting)
+    /// Nothing moves on its own while the line is out of sight.
+    private var canAnimate: Bool {
+        isVisible && screenAwake && viewModel.isRenderingEnabled && !reduceMotion && revealed
+    }
+
+    /// A clock for one moving part. It ticks only if that part moves, and no
+    /// faster than its motion needs: a gentle sway covers about two points a
+    /// second, so 15 frames look the same as 30 at half the cost.
+    private func clock(moves: Bool, isFast: Bool) -> LineClock {
+        let rate = (isFast ? 30.0 : 15.0) / (lowPowerMode ? 2 : 1)
+        return LineClock(interval: 1 / rate, isPaused: !(canAnimate && moves))
     }
 
     var body: some View {
@@ -85,11 +92,16 @@ struct DesktopLineView: View {
             let scale = LineLayout.scale(count: count, width: width)
             let xs = (0..<count).map { LineLayout.x(index: $0, count: count, width: width) }
 
-            return TimelineView(.animation(minimumInterval: 1.0 / (lowPowerMode ? 15.0 : 30.0), paused: !animates)) { timeline in
-                let time = timeline.date.timeIntervalSinceReferenceDate
-                ZStack(alignment: .topLeading) {
-                    LineDecor(style: viewModel.look.style, sway: viewModel.look.sway, width: width, cardXs: xs,
-                              cardHalfWidth: LineLayout.cardWidth * scale / 2, time: time)
+            let look = viewModel.look
+            let isWindy = look.sway == .windy
+            let swayClock = clock(moves: look.sway != .still, isFast: isWindy)
+            let decorClock = clock(moves: look.style == .fairyLights || (look.style == .bunting && look.sway != .still), isFast: isWindy)
+
+            // Each part has its own clock, so a frame redraws what moves and
+            // not the cards, their glass and shadows, and the rope.
+            return ZStack(alignment: .topLeading) {
+                    LineDecor(style: look.style, sway: look.sway, width: width, cardXs: xs,
+                              cardHalfWidth: LineLayout.cardWidth * scale / 2, clock: decorClock)
 
                     if viewModel.items.isEmpty {
                         Text("No desktops yet")
@@ -106,16 +118,15 @@ struct DesktopLineView: View {
                         let hanger = LineLayout.hanger(viewModel.look.style, index: index)
                         let top = LineLayout.hangY(viewModel.look.style, x: x, width: width) - hanger.above
                         let height = LineLayout.panelHeight - top
-                        HangingDesktopView(item: item, index: index, hanger: hanger, time: time, isInteractive: isInteractive, viewModel: viewModel)
+                        HangingDesktopView(item: item, index: index, hanger: hanger, clock: swayClock, isInteractive: isInteractive, viewModel: viewModel)
                             .scaleEffect(scale, anchor: .top)
                             .frame(width: LineLayout.cardWidth, height: height, alignment: .top)
                             .position(x: x, y: top + height / 2)
                     }
 
-                    ParticleLayer(style: viewModel.look.particles, time: time)
+                    ParticleLayer(style: look.particles, clock: clock(moves: look.particles != .none, isFast: true))
                         .frame(width: width, height: LineLayout.panelHeight)
                         .allowsHitTesting(false)
-                }
             }
             .animation(.spring(response: 0.55, dampingFraction: 0.78), value: viewModel.items.map(\.id))
             .animation(.easeInOut(duration: 0.35), value: viewModel.look.style)
@@ -165,7 +176,7 @@ private struct HangingDesktopView: View {
     let item: HangingDesktop
     let index: Int
     let hanger: LineLayout.Hanger
-    let time: Double
+    let clock: LineClock
     let isInteractive: Bool
     @ObservedObject var viewModel: DesktopLineViewModel
 
@@ -188,7 +199,24 @@ private struct HangingDesktopView: View {
                 .zIndex(1)
             card
         }
+        .modifier(IdleSway(clock: clock, angle: idleSway))
         .rotationEffect(.degrees(angle), anchor: .top)
+        .overlay {
+            // Stays put while the card sways under it. Turning an AppKit
+            // view with every frame makes its whole window lay out again.
+            if isInteractive {
+                CardClickArea(item: item, viewModel: viewModel)
+                    .onHover { hovering = $0 }
+                    .padding(.top, hanger.height - hanger.overlap)
+            }
+        }
+        .background(
+            // Measured outside the rotation, so it does not change with
+            // every frame of the sway.
+            GeometryReader { geometry in
+                Color.clear.preference(key: LineHitRectsKey.self, value: [item.id: hitRect(geometry)])
+            }
+        )
         .offset(y: (arrived || !isInteractive ? 0 : -50) + hop)
         .opacity(arrived || !isInteractive ? 1 : 0)
         .onAppear(perform: arrive)
@@ -200,17 +228,26 @@ private struct HangingDesktopView: View {
         .onChange(of: style) { _, _ in nudge(8) }
     }
 
-    /// The resting tilt, the spring of the last nudge, and the idle sway.
+    /// The card without its hanger, widened by how far it swings sideways.
+    private func hitRect(_ geometry: GeometryProxy) -> CGRect {
+        let whole = geometry.frame(in: .named(DesktopLineView.space))
+        let hangerShare = (hanger.height - hanger.overlap) / max(geometry.size.height, 1)
+        let reach = whole.height * sin((abs(angle) + LineLayout.maximumSway(viewModel.look.sway)) * .pi / 180)
+        return CGRect(x: whole.minX, y: whole.minY + whole.height * hangerShare,
+                      width: whole.width, height: whole.height * (1 - hangerShare)).insetBy(dx: -reach, dy: 0)
+    }
+
+    /// The resting tilt and the spring of the last nudge.
     private var angle: Double {
         let tiltScale: Double = switch style {
         case .frames: 0.5
         case .rail: 0.3
         default: 1
         }
-        return item.tilt * tiltScale + swing + idleSway
+        return item.tilt * tiltScale + swing
     }
 
-    private var idleSway: Double {
+    private func idleSway(at time: Double) -> Double {
         let phase = Double(index) * 1.3 + item.tilt
         // Longer strings swing slower, as pendulums do.
         let pace = style == .strings ? sqrt(44 / Double(hanger.length + 20)) : 1
@@ -246,7 +283,7 @@ private struct HangingDesktopView: View {
         .scaleEffect((pressed ? 0.95 : (hovering ? 1.04 : 1)) * pop, anchor: .top)
         .animation(.spring(response: 0.3, dampingFraction: 0.6), value: pressed)
         .overlay(alignment: .topTrailing) {
-            // Drawn here, clicked through CardClickArea, which sits on top.
+            // Drawn here, clicked through CardClickArea, which lies over the card.
             Image(systemName: "pencil")
                 .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(.primary)
@@ -258,19 +295,7 @@ private struct HangingDesktopView: View {
                 .scaleEffect(hovering ? 1 : 0.6)
                 .allowsHitTesting(false)
         }
-        .overlay {
-            if isInteractive { CardClickArea(item: item, viewModel: viewModel) }
-        }
         .animation(.easeOut(duration: 0.18), value: hovering)
-        .onHover { hovering = $0 }
-        .background(
-            GeometryReader { geometry in
-                Color.clear.preference(
-                    key: LineHitRectsKey.self,
-                    value: [item.id: geometry.frame(in: .named(DesktopLineView.space))]
-                )
-            }
-        )
     }
 
     private var caption: some View {
@@ -369,6 +394,44 @@ private struct HangingDesktopView: View {
                 withAnimation(.easeInOut(duration: 0.8)) { glow = false }
             }
             nudge(4)
+        }
+    }
+}
+
+/// When a moving part of the line is drawn again. Ticks fall on whole
+/// multiples of the interval, so every card moves in the same frame instead
+/// of each asking for a window update of its own.
+struct LineClock: TimelineSchedule, Equatable {
+    let interval: Double
+    let isPaused: Bool
+
+    func entries(from start: Date, mode: TimelineScheduleMode) -> AnySequence<Date> {
+        guard !isPaused, interval > 0 else { return AnySequence([start]) }
+        let first = (start.timeIntervalSinceReferenceDate / interval).rounded(.down)
+        return AnySequence(sequence(first: first) { $0 + 1 }.lazy.map { Date(timeIntervalSinceReferenceDate: $0 * interval) })
+    }
+}
+
+/// Redraws only its content on every tick of the clock.
+struct Ticking<Content: View>: View {
+    let clock: LineClock
+    @ViewBuilder let content: (Double) -> Content
+
+    var body: some View {
+        TimelineView(clock) { timeline in
+            content(timeline.date.timeIntervalSinceReferenceDate)
+        }
+    }
+}
+
+/// Turns a finished card with the breeze without building it again.
+private struct IdleSway: ViewModifier {
+    let clock: LineClock
+    let angle: (Double) -> Double
+
+    func body(content: Content) -> some View {
+        Ticking(clock: clock) { time in
+            content.rotationEffect(.degrees(angle(time)), anchor: .top)
         }
     }
 }

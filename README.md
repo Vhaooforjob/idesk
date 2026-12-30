@@ -211,7 +211,7 @@ Sources/iDesk
     ├── Line       DesktopLineView, LineDecor, LineLayout, DesktopLineWindowController
     ├── Banner     NameBannerView, NameBannerWindowController
     ├── MenuBar    MenuBarController
-    ├── Settings   SettingsView, SettingsWindowController
+    ├── Settings   SettingsView (tabs), SettingsWindowController
     └── Dialogs    AlertDialogs
 ```
 

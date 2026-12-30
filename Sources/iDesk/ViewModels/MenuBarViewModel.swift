@@ -68,7 +68,8 @@ final class MenuBarViewModel: ObservableObject {
     func updateTitle() {
         let current = desktops.currentSpace(on: NSScreen.main ?? SpaceService.screenUnderPointer)
         if let current {
-            appearance = settingsStore.value.appearances[current.id] ?? DesktopAppearance()
+            let fresh = settingsStore.value.appearances[current.id] ?? DesktopAppearance()
+            if fresh != appearance { appearance = fresh }
         }
         let fresh = Self.title(for: current, settings: settingsStore.value)
         if fresh != title { title = fresh }

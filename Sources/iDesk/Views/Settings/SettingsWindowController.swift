@@ -22,10 +22,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 backing: .buffered,
                 defer: false
             )
-            window.title = String(localized: "iDesk Settings")
             window.isReleasedWhenClosed = false
             window.delegate = self
-            window.contentView = NSHostingView(rootView: SettingsView(viewModel: viewModel))
+            window.contentViewController = SettingsTabViewController(viewModel: viewModel)
+            // After the content, which would bring its own title along.
+            window.title = String(localized: "iDesk Settings")
+            window.contentMinSize = NSSize(width: 712, height: 552)
+            window.setContentSize(NSSize(width: 720, height: 560))
             window.center()
             self.viewModel = viewModel
             self.window = window

@@ -130,8 +130,12 @@ final class DesktopsViewModel {
     private var pendingPreviewSpaces: Set<String> = []
 
     /// How long to wait after a switch before taking the new desktop's
-    /// picture, so the slide has finished.
-    private static let settleDelay: TimeInterval = 0.9
+    /// picture. The slide is over sooner, but its apps are still drawing
+    /// again, and a screenshot competes with them for the window server.
+    private static let settleDelay: TimeInterval = 2.5
+    /// Coming back to a desktop with a picture this recent keeps it; opening
+    /// the line still takes a new one.
+    private static let arrivalPictureAge: TimeInterval = 60
 
     init(spaceService: SpaceService, thumbnailStore: ThumbnailStore, settingsStore: SettingsStore,
          switcher: SpaceSwitching, desktopManager: DesktopManaging, dialogs: DialogPresenting,
@@ -273,13 +277,18 @@ final class DesktopsViewModel {
             let pending = self.pendingPreviewSpaces
             self.pendingPreviewSpaces.removeAll()
             for screen in NSScreen.screens {
-                if let current = self.currentSpace(on: screen), pending.contains(current.id) {
+                if let current = self.currentSpace(on: screen), pending.contains(current.id), !self.hasRecentPicture(of: current) {
                     self.refreshPreview(on: screen)
                 }
             }
         }
         previewWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.settleDelay, execute: work)
+    }
+
+    private func hasRecentPicture(of space: DesktopSpace) -> Bool {
+        guard thumbnailStore.images[space.id] != nil, let date = thumbnailStore.dates[space.id] else { return false }
+        return Date().timeIntervalSince(date) < Self.arrivalPictureAge
     }
 
     private func rememberCurrent() {

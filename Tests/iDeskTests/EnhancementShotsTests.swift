@@ -55,12 +55,20 @@ final class EnhancementShotsTests: XCTestCase {
             try render(DesktopLineView(viewModel: line, isInteractive: false), name: "layout-" + layout.rawValue,
                        size: NSSize(width: 720, height: 232), folder: folder)
         }
-        try render(SettingsView(viewModel: settings), name: "settings", size: NSSize(width: 760, height: 600), folder: folder)
+        let tabs = SettingsTabViewController(viewModel: settings)
+        for index in tabs.tabViewItems.indices {
+            tabs.selectedTabViewItemIndex = index
+            try render(tabs.view, name: "settings-\(index)", size: NSSize(width: 760, height: 600), folder: folder)
+        }
     }
 
     private func render<V: View>(_ view: V, name: String, size: NSSize, folder: URL) throws {
         let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
         host.sizingOptions = []
+        try render(host as NSView, name: name, size: size, folder: folder)
+    }
+
+    private func render(_ host: NSView, name: String, size: NSSize, folder: URL) throws {
         host.frame = NSRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host

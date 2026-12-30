@@ -41,6 +41,9 @@ final class DesktopLineViewModel: ObservableObject {
     private let desktops: DesktopsViewModel?
     private var screen: NSScreen?
     private var gustTimer: Timer?
+    private var refreshing: Task<Void, Never>?
+    /// How long the line takes to come down and settle.
+    private static let slideTime = Duration.milliseconds(700)
     private var cancellables: Set<AnyCancellable> = []
 
     init(desktops: DesktopsViewModel) {
@@ -67,7 +70,10 @@ final class DesktopLineViewModel: ObservableObject {
             .store(in: &cancellables)
     }
 
-    deinit { gustTimer?.invalidate() }
+    deinit {
+        gustTimer?.invalidate()
+        refreshing?.cancel()
+    }
 
     /// A line of sample desktops that follows the look in the settings.
     init(preview items: [HangingDesktop], settings: AnyPublisher<AppSettings, Never>) {
@@ -75,7 +81,9 @@ final class DesktopLineViewModel: ObservableObject {
         isPreview = true
         self.items = items
         settings
-            .sink { [weak self] value in self?.look = LineLook(value) }
+            .map { LineLook($0) }
+            .removeDuplicates()
+            .sink { [weak self] in self?.look = $0 }
             .store(in: &cancellables)
     }
 
@@ -158,12 +166,19 @@ final class DesktopLineViewModel: ObservableObject {
     // MARK: Intents from the window
 
     /// The line is about to come down on a screen: hang that screen's
-    /// desktops and refresh the picture of the one showing.
+    /// desktops, and once it hangs still refresh the picture of the one
+    /// showing and the window counts. A screenshot during the slide makes it
+    /// stutter, and a pointer just passing the menu bar needs neither.
     func prepare(for screen: NSScreen) {
         self.screen = screen
         rebuild()
-        desktops?.refreshPreview(on: screen)
-        Task { await desktops?.refreshWindowMetadata() }
+        refreshing?.cancel()
+        refreshing = Task { [weak self] in
+            try? await Task.sleep(for: Self.slideTime)
+            guard !Task.isCancelled, let self, self.isRevealed else { return }
+            self.desktops?.refreshPreview(on: screen)
+            await self.desktops?.refreshWindowMetadata()
+        }
     }
 
     func setRevealed(_ revealed: Bool) {

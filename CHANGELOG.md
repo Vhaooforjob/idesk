@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Fix iDesk freezing when another app stops answering. Looking at open windows (opening the line, the palette, the picker, window rules) waited for every app on the main thread, up to 1.5 seconds per question. It now runs in the background and gives up on an app at its first missed answer.
+- Use much less CPU while the line sways: only what moves is drawn again, all cards move in the same frame, and a gentle sway runs at 15 frames a second.
+- Take the line's see-through panel off the screen while the line is up, and make the name banner's panel as large as the banner instead of the whole screen, so neither is blended over a video call.
+- Refresh the desktop picture and window counts after the line has come down instead of during the slide, and not at all when the pointer only passes the menu bar.
+- Take the picture of a desktop 2.5 seconds after arriving instead of 0.9, and keep one that is less than a minute old, so it does not compete with apps that are still drawing.
+- Open Settings and its tabs faster, and stop typing in one tab from redrawing the others. Settings uses native tabs now.
+- Window rules react to title changes at most every two seconds; new windows are still handled right away.
+- Look for the screens' DDC/CI channels in the background, and keep the color mode picker in place while a screen is read again.
+
 ## v1.3.2 — 2026-10-23
 
 - Follow changes made with the screen's own buttons: while the menu or the Settings window is open, brightness, color mode and Night Shift are read again every 3 seconds, and the sliders and ticks update in place. Nothing is read while they are closed.

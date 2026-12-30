@@ -30,6 +30,15 @@ enum LineLayout {
         }
     }
 
+    /// The furthest a card sways on its own, in degrees.
+    static func maximumSway(_ sway: SwayStyle) -> Double {
+        switch sway {
+        case .still: 0
+        case .gentle: 0.9
+        case .windy: 4.9
+        }
+    }
+
     /// Strings of different lengths, like a mobile.
     static let stringLengths: [CGFloat] = [24, 50, 34, 58, 40]
 

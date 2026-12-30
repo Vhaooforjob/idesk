@@ -21,7 +21,7 @@ final class PresetsViewModel: ObservableObject {
         self.store = store
         self.sessions = sessions
         self.displays = displays
-        store.$value.map(\.presets).sink { [weak self] in self?.presets = $0 }.store(in: &cancellables)
+        store.$value.map(\.presets).removeDuplicates().sink { [weak self] in self?.presets = $0 }.store(in: &cancellables)
     }
 
     static func identity(_ id: CGDirectDisplayID) -> String? {

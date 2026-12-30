@@ -26,7 +26,7 @@ struct NameBannerView: View {
                     .opacity(viewModel.isShown ? 1 : 0)
                     .blur(radius: viewModel.isShown ? 0 : 6)
                     .animation(viewModel.isShown ? .spring(response: 0.38, dampingFraction: 0.7) : .easeIn(duration: 0.25), value: viewModel.isShown)
-                    .position(x: geometry.size.width / 2, y: geometry.size.height * 0.42)
+                    .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
             case .none:
                 EmptyView()
             }
