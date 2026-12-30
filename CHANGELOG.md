@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Shorten the menu bar's menu from 79 items to 40 (with two screens and four desktops). How things look is chosen in **Settings → Look**, the language moved to **Settings → General**, brightness and color are part of **Screens**, and the previous desktop, undo and show/hide the line moved into **Desktop Actions**. Every shortcut still works.
+- Shorten the menu bar's menu from 79 items to 38 (with two screens and four desktops). How things look is chosen in **Settings → Look**, the language moved to **Settings → General**, color mode and Night Shift are part of **Screens**, the brightness and warmth sliders are only in **Settings → Screens** (**⌃⌥↑ / ⌃⌥↓** still change the brightness), and the previous desktop, undo and show/hide the line moved into **Desktop Actions**. Every shortcut still works.
 - Open the menu without waiting for the app in front to say which window is focused; an app busy with a call could hold the menu back. Submenus are filled when they open, and a screen is only read while the Screens submenu is open.
 - Stop watching the pointer in every app while the line is set to **Only with Shortcut** and is up.
 - Give back the memory of Settings a minute after it closes, and of the command palette and window picker right away. They were kept, and Settings kept updating, until iDesk quit.

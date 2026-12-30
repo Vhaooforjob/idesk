@@ -55,11 +55,6 @@ final class EnhancementShotsTests: XCTestCase {
             try render(DesktopLineView(viewModel: line, isInteractive: false), name: "layout-" + layout.rawValue,
                        size: NSSize(width: 720, height: 232), folder: folder)
         }
-        let slider = MenuSliderView(title: String(localized: "Brightness"), low: "sun.min", high: "sun.max", value: 0.6, range: 0...1) { _ in }
-        slider.appearance = NSAppearance(named: .aqua)
-        let picture = try XCTUnwrap(slider.bitmapImageRepForCachingDisplay(in: slider.bounds))
-        slider.cacheDisplay(in: slider.bounds, to: picture)
-        try picture.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("menu-slider.png"))
         let tabs = SettingsTabViewController(viewModel: settings)
         for index in tabs.tabViewItems.indices {
             tabs.selectedTabViewItemIndex = index

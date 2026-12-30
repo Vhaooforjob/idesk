@@ -121,7 +121,7 @@ final class MenuBarViewModel: ObservableObject {
     }
 
     /// While the Screens submenu is open the screens are read again, so its
-    /// sliders and ticks follow the screen's own buttons.
+    /// ticks follow the screen's own buttons.
     func screensMenuVisibilityChanged(isOpen: Bool) {
         if isOpen { tuning?.refreshNightShift() }
         tuning?.setWatching(.menu, isOpen)

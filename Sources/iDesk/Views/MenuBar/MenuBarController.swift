@@ -14,10 +14,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var cancellables: Set<AnyCancellable> = []
     /// The rows of the open Screens menu, so they can follow changes while
     /// it is open.
-    private var sliders: [CGDirectDisplayID: MenuSliderView] = [:]
-    /// Kept between openings: making sliders and drawing them for the first
-    /// time is what a menu can be seen to wait for.
-    private var sliderRows: [String: MenuSliderView] = [:]
     private var presetItems: [CGDirectDisplayID: [Int: NSMenuItem]] = [:]
     private weak var nightShiftItem: NSMenuItem?
 
@@ -77,7 +73,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private func follow(_ screens: [ScreenTuningViewModel.Screen]) {
         for screen in screens {
-            sliders[screen.id]?.show(screen.brightness)
             for (value, item) in presetItems[screen.id] ?? [:] { item.state = value == screen.colorPreset ? .on : .off }
         }
     }
@@ -116,7 +111,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
         menu.addItem(groupItem(String(localized: "Desktop Actions"), menu: LazyMenu { [weak self] in self?.fillDesktopActions($0) }))
-        let tuning = viewModel.tuning.flatMap { $0.screens.isEmpty && !$0.hasNightShift ? nil : $0 }
+        let tuning = viewModel.tuning.flatMap { $0.hasNightShift || $0.screens.contains { !$0.colorPresets.isEmpty } ? $0 : nil }
         if tuning != nil || viewModel.screenGroups != nil {
             let screens = LazyMenu { [weak self] in self?.fillScreens($0) }
             screens.onVisibilityChange = { [weak self] in self?.viewModel.screensMenuVisibilityChanged(isOpen: $0) }
@@ -176,7 +171,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         return item
     }
 
-    /// Which screens are on, then how bright and warm each one is.
+    /// Which screens are on, then their color modes and Night Shift.
     private func fillScreens(_ menu: NSMenu) {
         if let groups = viewModel.screenGroups {
             addChoices(of: groups.arrangements, to: menu)
@@ -201,25 +196,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         return item
     }
 
-    /// A brightness and a warmth slider for each external screen, and the
-    /// Night Shift switch.
+    /// The color mode of each external screen that offers any, and the Night
+    /// Shift switch. Brightness and warmth are in Settings: a menu with
+    /// sliders in it is slow to open.
     private func addTuning(_ tuning: ScreenTuningViewModel, to menu: NSMenu) {
-        sliders = [:]
         presetItems = [:]
-        for screen in tuning.screens {
+        for screen in tuning.screens where !screen.colorPresets.isEmpty {
             if menu.numberOfItems > 0 { menu.addItem(.separator()) }
             menu.addItem(header(screen.name))
-            let brightness = sliderRow(
-                "brightness \(screen.id) \(screen.brightnessRange)", title: String(localized: "Brightness"),
-                low: "sun.min", high: "sun.max", value: screen.brightness, range: screen.brightnessRange
-            ) { [weak tuning] in tuning?.setBrightness($0, for: screen.id) }
-            sliders[screen.id] = brightness
-            menu.addItem(item(showing: brightness))
-            menu.addItem(item(showing: sliderRow(
-                "warmth \(screen.id)", title: String(localized: "Warmth"),
-                low: "snowflake", high: "flame", value: screen.warmth, range: 0...1
-            ) { [weak tuning] in tuning?.setWarmth($0, for: screen.id) }))
-            if !screen.colorPresets.isEmpty { menu.addItem(colorModeMenu(for: screen, tuning: tuning)) }
+            menu.addItem(colorModeMenu(for: screen, tuning: tuning))
         }
         if tuning.hasNightShift {
             if menu.numberOfItems > 0 { menu.addItem(.separator()) }
@@ -232,22 +217,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             night.image = NSImage(systemSymbolName: "moon.fill", accessibilityDescription: nil)
             menu.addItem(night)
         }
-    }
-
-    private func sliderRow(_ key: String, title: String, low: String, high: String, value: Double, range: ClosedRange<Double>,
-                           onChange: @escaping (Double) -> Void) -> MenuSliderView {
-        let row = sliderRows[key] ?? MenuSliderView(title: title, low: low, high: high, value: value, range: range, onChange: onChange)
-        sliderRows[key] = row
-        row.show(value)
-        return row
-    }
-
-    private func item(showing view: NSView) -> NSMenuItem {
-        // A view can only be in one item, and the last menu's may still have it.
-        view.enclosingMenuItem?.view = nil
-        let item = NSMenuItem()
-        item.view = view
-        return item
     }
 
     /// The color modes a screen offers, with its current one ticked.
@@ -309,56 +278,6 @@ final class LazyMenu: NSMenu, NSMenuDelegate {
     /// does not have to fill every submenu to look for its item.
     func menuHasKeyEquivalent(_ menu: NSMenu, for event: NSEvent, target: AutoreleasingUnsafeMutablePointer<AnyObject?>,
                               action: UnsafeMutablePointer<Selector?>) -> Bool { false }
-}
-
-/// A menu row with a title and a slider between two symbols. The slider
-/// reports every change while it is dragged.
-final class MenuSliderView: NSView {
-    private let slider: NSSlider
-    private let onChange: (Double) -> Void
-
-    init(title: String, low: String, high: String, value: Double, range: ClosedRange<Double>,
-         onChange: @escaping (Double) -> Void) {
-        self.onChange = onChange
-        slider = NSSlider(value: value, minValue: range.lowerBound, maxValue: range.upperBound, target: nil, action: nil)
-        super.init(frame: NSRect(x: 0, y: 0, width: 240, height: 44))
-        slider.target = self
-        slider.action = #selector(changed)
-        slider.isContinuous = true
-        slider.setAccessibilityLabel(title)
-
-        let label = NSTextField(labelWithString: title)
-        label.font = .menuFont(ofSize: NSFont.smallSystemFontSize)
-        label.textColor = .secondaryLabelColor
-        // Placed by hand: a menu asks its views for their size several times
-        // while it opens, and Auto Layout would solve the row each time.
-        label.frame = NSRect(x: 14, y: 25, width: 212, height: 15)
-        label.autoresizingMask = .width
-        let lowIcon = Self.icon(low, x: 14)
-        let highIcon = Self.icon(high, x: 208)
-        highIcon.autoresizingMask = .minXMargin
-        slider.frame = NSRect(x: 38, y: 3, width: 164, height: 20)
-        slider.autoresizingMask = .width
-        autoresizingMask = .width
-        for view in [label, lowIcon, slider, highIcon] { addSubview(view) }
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    private static func icon(_ symbol: String, x: CGFloat) -> NSImageView {
-        let view = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
-        view.contentTintColor = .secondaryLabelColor
-        view.frame = NSRect(x: x, y: 4, width: 18, height: 18)
-        return view
-    }
-
-    @objc private func changed() { onChange(slider.doubleValue) }
-
-    /// Moves the slider to what the screen now says, unless a drag is under way.
-    func show(_ value: Double) {
-        guard NSEvent.pressedMouseButtons & 1 == 0, abs(slider.doubleValue - value) > 0.001 else { return }
-        slider.doubleValue = value
-    }
 }
 
 extension NSMenuItem {
