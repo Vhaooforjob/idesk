@@ -235,8 +235,7 @@ final class ScreenTuningViewModelTests: XCTestCase {
         return ScreenTuningViewModel(displays: screens, settingsStore: store, system: system, dialogs: dialogs)
     }
 
-    /// Sliders made the submenu slow to open; they are in Settings.
-    func testTheMenuHasColorModesAndNightShiftButNoSliders() async throws {
+    func testTheMenuHasSlidersAndTheScreensSubmenuTheRest() async throws {
         system.levels = [3: .init(value: 50, maximum: 100)]
         system.capabilities = [3: [DDCBus.colorPresetCode: [1, 5]]]
         system.features = [3: [DDCBus.colorPresetCode: .init(value: 5, maximum: 11)]]
@@ -248,9 +247,17 @@ final class ScreenTuningViewModelTests: XCTestCase {
         let menuModel = MenuBarViewModel(desktops: desktops, line: DesktopLineViewModel(desktops: desktops),
                                          displays: DisplaysViewModel(service: FakeDisplayService([builtIn, monitor]), dialogs: dialogs),
                                          settingsStore: store, dialogs: dialogs, tuning: model)
-        let controller = MenuBarController(viewModel: menuModel, openSettings: {}, openWindowPicker: {}, openDesktopSearch: {})
+        let controller = MenuBarController(viewModel: menuModel, openSettings: {})
         let menu = NSMenu()
         controller.menuNeedsUpdate(menu)
+        let sliders = menu.items.compactMap { $0.view as? MenuSliderView }
+        XCTAssertEqual(sliders.count, 2)
+        controller.menuNeedsUpdate(menu)
+        let again = menu.items.compactMap { $0.view as? MenuSliderView }
+        XCTAssertTrue(again.count == 2 && zip(sliders, again).allSatisfy { $0 === $1 }, "sliders are used again")
+        let titles = menu.items.map(\.title)
+        XCTAssertFalse(titles.contains(String(localized: "Command Palette")))
+        XCTAssertFalse(titles.contains(String(localized: "Find and Move Windows…")))
         let screens = try XCTUnwrap(menu.items.first { $0.title == String(localized: "Screens") }?.submenu)
         screens.delegate?.menuNeedsUpdate?(screens)
         XCTAssertTrue(screens.items.allSatisfy { $0.view == nil })

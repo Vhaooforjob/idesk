@@ -40,8 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let desktopSearch = CommandPaletteController(environment: environment)
         self.desktopSearch = desktopSearch
         environment.showDesktopSearch = { [weak desktopSearch] in desktopSearch?.toggle() }
-        menuBar = MenuBarController(viewModel: environment.menuBar, openSettings: settingsWindow.show,
-                                    openWindowPicker: windowPicker.toggle, openDesktopSearch: desktopSearch.toggle)
+        menuBar = MenuBarController(viewModel: environment.menuBar, openSettings: settingsWindow.show)
         bannerWindow = NameBannerWindowController(viewModel: environment.banner)
 
         environment.start()

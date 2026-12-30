@@ -153,7 +153,7 @@ final class PerformanceTests: XCTestCase {
         let model = MenuBarViewModel(desktops: desktops, line: DesktopLineViewModel(desktops: desktops),
                                      displays: DisplaysViewModel(service: FakeDisplayService(), dialogs: dialogs),
                                      settingsStore: store, dialogs: dialogs)
-        return (MenuBarController(viewModel: model, openSettings: {}, openWindowPicker: {}, openDesktopSearch: {}), model)
+        return (MenuBarController(viewModel: model, openSettings: {}), model)
     }
 
     func testTheMenuOpensWithoutWaitingForTheAppInFront() async {

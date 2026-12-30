@@ -2391,16 +2391,6 @@
         }
       }
     },
-    "Find and Move Windows…": {
-      "localizations": {
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tìm và chuyển cửa sổ…"
-          }
-        }
-      }
-    },
     "Find windows across desktops. Check several to move them together.": {
       "localizations": {
         "vi": {

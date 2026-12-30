@@ -120,9 +120,9 @@ final class MenuBarViewModel: ObservableObject {
         }
     }
 
-    /// While the Screens submenu is open the screens are read again, so its
+    /// While the menu is open the screens are read again, so its sliders and
     /// ticks follow the screen's own buttons.
-    func screensMenuVisibilityChanged(isOpen: Bool) {
+    func menuVisibilityChanged(isOpen: Bool) {
         if isOpen { tuning?.refreshNightShift() }
         tuning?.setWatching(.menu, isOpen)
     }
@@ -193,7 +193,6 @@ final class MenuBarViewModel: ObservableObject {
     var undoShortcut: String { settingsStore.value.undoMoveHotkey }
     func desktopShortcut(_ space: DesktopSpace) -> String { settingsStore.value.desktopHotkeys[space.id] ?? "" }
     func previousDesktop() { desktops.goToPreviousDesktop() }
-    var searchShortcut: String { settingsStore.value.searchDesktopsHotkey }
     var previousShortcut: String { settingsStore.value.previousDesktopHotkey }
     func applyPreset(_ preset: WorkspacePreset) {
         presets.apply(preset)
@@ -206,7 +205,6 @@ final class MenuBarViewModel: ObservableObject {
     var needsSwitchingPermission: Bool { !PermissionService.canSwitchDesktops }
     var restoreDisplaysShortcut: String { settingsStore.value.restoreDisplaysHotkey }
     var renameShortcut: String { settingsStore.value.renameHotkey }
-    var moveWindowShortcut: String { settingsStore.value.moveWindowHotkey }
     var toggleShortcut: String { settingsStore.value.toggleLineHotkey }
     var nightShiftShortcut: String { settingsStore.value.nightShiftHotkey }
 
