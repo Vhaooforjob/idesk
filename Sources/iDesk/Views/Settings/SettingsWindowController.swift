@@ -1,19 +1,36 @@
 import AppKit
 import SwiftUI
 
-/// The Settings window, created on first use and kept for later.
+/// The Settings window, created when it is needed and let go a minute after
+/// it closes: its seven tabs hold tens of megabytes, and follow every change
+/// to the desktops for as long as they exist.
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let makeViewModel: () -> SettingsViewModel
     private var window: NSWindow?
     private var viewModel: SettingsViewModel?
+    private var release: Task<Void, Never>?
+    private let keptAfterClosing: Duration
+    var isLoaded: Bool { window != nil }
 
-    init(makeViewModel: @escaping () -> SettingsViewModel) {
+    init(keptAfterClosing: Duration = .seconds(60), makeViewModel: @escaping () -> SettingsViewModel) {
+        self.keptAfterClosing = keptAfterClosing
         self.makeViewModel = makeViewModel
         super.init()
     }
 
     func show() {
+        load()
+        viewModel?.refresh()
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+        updatePreviewVisibility()
+    }
+
+    /// Builds the window without showing it.
+    func load() {
+        release?.cancel()
+        release = nil
         if window == nil {
             let viewModel = makeViewModel()
             let window = NSWindow(
@@ -33,15 +50,20 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             self.viewModel = viewModel
             self.window = window
         }
-        viewModel?.refresh()
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
-        updatePreviewVisibility()
     }
 
     func windowWillClose(_ notification: Notification) {
         viewModel?.preview.setRenderingEnabled(false)
         viewModel?.tuning?.setWatching(.settings, false)
+        release?.cancel()
+        release = Task { [weak self, keptAfterClosing] in
+            do { try await Task.sleep(for: keptAfterClosing) } catch { return }
+            guard let self, self.window?.isVisible != true else { return }
+            self.window?.delegate = nil
+            self.window?.contentViewController = nil
+            self.window = nil
+            self.viewModel = nil
+        }
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {

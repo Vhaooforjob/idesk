@@ -115,8 +115,7 @@ final class DesktopLineViewModel: ObservableObject {
 
     func moveWindow(to space: DesktopSpace) {
         guard let desktops else { return }
-        let selection = desktops.captureWindowForMove()
-        Task { await desktops.moveWindow(selection, to: space) }
+        Task { await desktops.moveWindow(await desktops.captureWindowInBackground(), to: space) }
     }
 
     func showWindows(on space: DesktopSpace) { desktops?.showWindows?(space.id) }

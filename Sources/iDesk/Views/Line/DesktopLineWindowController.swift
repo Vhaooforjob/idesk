@@ -71,8 +71,7 @@ final class DesktopLineWindowController {
                 self?.tick()
             }
         })
-        watchClicks()
-        watchPointer()
+        updateMonitors()
         viewModel.onHitRectsChange = { [weak self] in
             guard let self, self.viewModel.isRevealed else { return }
             self.updateMousePassThrough(NSEvent.mouseLocation)
@@ -102,7 +101,10 @@ final class DesktopLineWindowController {
         awaySince = nil
         if visibility != .always { setRevealed(false) }
         // @Published sends before visibility has been stored.
-        DispatchQueue.main.async { [weak self] in self?.tick() }
+        DispatchQueue.main.async { [weak self] in
+            self?.updateMonitors()
+            self?.tick()
+        }
     }
 
     /// The shortcut or the menu: down if up, up if down.
@@ -162,6 +164,7 @@ final class DesktopLineWindowController {
     private func setRevealed(_ revealed: Bool) {
         updatePanel(revealed: revealed)
         viewModel.setRevealed(revealed)
+        updateMonitors()
         hotZoneSince = nil
         awaySince = nil
         dwellTimer?.invalidate()
@@ -180,6 +183,26 @@ final class DesktopLineWindowController {
         var height = screen.frame.maxY - screen.visibleFrame.maxY
         if height < 1 { height = max(NSStatusBar.system.thickness, screen.safeAreaInsets.top) }
         return NSRect(x: screen.frame.minX, y: screen.frame.maxY - height, width: screen.frame.width, height: height)
+    }
+
+    /// Whether the pointer decides anything now: it brings the line down
+    /// from the menu bar, or moves over a line that is down.
+    var isWatchingPointer: Bool { !pointerMonitors.isEmpty }
+
+    /// macOS wakes iDesk for every movement it watches, in any app. A line
+    /// that only a shortcut brings down has no use for them until then.
+    private func updateMonitors() {
+        let needed = visibility == .onHover || viewModel.isRevealed
+        guard needed != isWatchingPointer else { return }
+        if needed {
+            watchClicks()
+            watchPointer()
+        } else {
+            for monitor in pointerMonitors + clickMonitors { NSEvent.removeMonitor(monitor) }
+            pointerMonitors = []
+            clickMonitors = []
+            menuBarSuppressed = false
+        }
     }
 
     /// A click anywhere but on a card puts the line away.

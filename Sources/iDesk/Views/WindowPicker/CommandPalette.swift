@@ -142,6 +142,7 @@ final class CommandPaletteController {
         let panel = panel ?? PalettePanel(contentRect: CGRect(x: 0, y: 0, width: 660, height: 500), styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: false)
         self.panel = panel
         panel.title = String(localized: "Command Palette")
+        panel.onClose = { [weak self] in self?.close() }
         panel.isReleasedWhenClosed = false; panel.level = .floating; panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         model.query = ""; model.group = ""; model.favoritesOnly = false
@@ -149,9 +150,13 @@ final class CommandPaletteController {
         panel.center(); panel.makeKeyAndOrderFront(nil)
         task?.cancel(); task = Task { await model.load() }
     }
-    private func close() { task?.cancel(); panel?.orderOut(nil) }
+    private func close() { task?.cancel(); panel?.orderOut(nil); panel?.releaseContentOnceHidden() }
 }
-private final class PalettePanel: NSPanel { override var canBecomeKey: Bool { true } }
+private final class PalettePanel: NSPanel {
+    var onClose: (() -> Void)?
+    override var canBecomeKey: Bool { true }
+    override func close() { onClose?(); super.close() }
+}
 
 private struct CommandPaletteView: View {
     @ObservedObject var model: CommandPaletteModel

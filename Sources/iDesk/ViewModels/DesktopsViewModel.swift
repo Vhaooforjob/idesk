@@ -309,6 +309,13 @@ final class DesktopsViewModel {
         Result { try windowMover.captureFocusedWindow() }
     }
 
+    /// For places that must not wait for the app in front, such as a menu
+    /// about to open.
+    func captureWindowInBackground() async -> Result<WindowSelection, Error> {
+        do { return .success(try await windowMover.captureFocusedWindowInBackground()) }
+        catch { return .failure(error) }
+    }
+
     func windowsForMove() async throws -> [WindowCandidate] {
         let windows = try await windowMover.availableWindows()
         return windows.map { window in

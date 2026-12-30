@@ -37,6 +37,8 @@ struct WindowCandidate: Identifiable {
 protocol WindowMoving: AnyObject {
     func availableWindows() async throws -> [WindowCandidate]
     func captureFocusedWindow() throws -> WindowSelection
+    /// The same window, without making the main thread wait for its app.
+    func captureFocusedWindowInBackground() async throws -> WindowSelection
     func move(_ window: WindowSelection, to destination: DesktopSpace) async throws
     func focus(_ window: WindowSelection) throws
     func setFrame(_ frame: CGRect, of window: WindowSelection) throws
@@ -64,6 +66,7 @@ enum WindowMoveError: LocalizedError, Equatable {
 protocol WindowMoveSystem: AnyObject {
     func windows() async throws -> [WindowListEntry]
     func focusedWindow() throws -> (id: CGWindowID, processID: pid_t)
+    func focusedWindowInBackground() async throws -> (id: CGWindowID, processID: pid_t)
     func validate(_ window: WindowSelection) throws
     func spaces(for window: CGWindowID) throws -> [Int]
     func move(_ window: CGWindowID, to space: Int) throws
@@ -86,7 +89,14 @@ final class WindowMoveService: WindowMoving {
     }
 
     func captureFocusedWindow() throws -> WindowSelection {
-        let window = try system.focusedWindow()
+        try selection(of: system.focusedWindow())
+    }
+
+    func captureFocusedWindowInBackground() async throws -> WindowSelection {
+        try selection(of: await system.focusedWindowInBackground())
+    }
+
+    private func selection(of window: (id: CGWindowID, processID: pid_t)) throws -> WindowSelection {
         let memberships = try system.spaces(for: window.id)
         guard memberships.count == 1,
               let source = readSpaces().first(where: { $0.managedID == memberships[0] }),
@@ -166,6 +176,10 @@ private final class SkyLightWindowSystem: WindowMoveSystem {
     /// How long the scan waits for one answer.
     nonisolated private static let scanTimeout: Float = 0.2
 
+    /// Asks about the focused window. Not the scan's queue: a scan in
+    /// progress would make the menu's answer late.
+    private static let focusQueue = DispatchQueue(label: "dev.idesk.focused-window", qos: .userInitiated)
+
     /// What the scan needs from an app, read on the main thread.
     private struct AppToScan: Sendable {
         let processID: pid_t
@@ -191,7 +205,7 @@ private final class SkyLightWindowSystem: WindowMoveSystem {
         return value
     }
 
-    private func checkWindow(_ element: AXUIElement, allowMinimized: Bool = false) throws {
+    nonisolated private static func checkWindow(_ element: AXUIElement, allowMinimized: Bool = false) throws {
         guard attribute(kAXSubroleAttribute, of: element) as? String == kAXStandardWindowSubrole,
               attribute("AXFullScreen", of: element) as? Bool != true,
               (allowMinimized || attribute(kAXMinimizedAttribute, of: element) as? Bool != true) else {
@@ -200,19 +214,41 @@ private final class SkyLightWindowSystem: WindowMoveSystem {
     }
 
     func focusedWindow() throws -> (id: CGWindowID, processID: pid_t) {
+        let (app, windowID) = try frontmostApp()
+        return (try Self.focusedWindow(of: app, windowID: windowID, timeout: Self.scanTimeout), app)
+    }
+
+    func focusedWindowInBackground() async throws -> (id: CGWindowID, processID: pid_t) {
+        // Which app is in front is read now, before anything can change it.
+        let (app, windowID) = try frontmostApp()
+        let id = try await withCheckedThrowingContinuation { continuation in
+            Self.focusQueue.async {
+                continuation.resume(with: Result { try Self.focusedWindow(of: app, windowID: windowID, timeout: 0.5) })
+            }
+        }
+        return (id, app)
+    }
+
+    private func frontmostApp() throws -> (pid_t, WindowID) {
         guard AXIsProcessTrusted() else { throw WindowMoveError.needsPermission }
         guard let windowID else { throw WindowMoveError.unavailable }
         guard let app = NSWorkspace.shared.frontmostApplication,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { throw WindowMoveError.noWindow }
-        let application = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(application, 0.5)
+        return (app.processIdentifier, windowID)
+    }
+
+    nonisolated private static func focusedWindow(of processID: pid_t, windowID: WindowID, timeout: Float) throws -> CGWindowID {
+        let application = AXUIElementCreateApplication(processID)
+        AXUIElementSetMessagingTimeout(application, timeout)
         guard let value = attribute(kAXFocusedWindowAttribute, of: application),
               CFGetTypeID(value) == AXUIElementGetTypeID() else { throw WindowMoveError.noWindow }
         let element = unsafeBitCast(value, to: AXUIElement.self)
+        // A window does not take over its app's limit.
+        AXUIElementSetMessagingTimeout(element, timeout)
         try checkWindow(element)
         var id: CGWindowID = 0
         guard windowID(element, &id) == .success, id != 0 else { throw WindowMoveError.noWindow }
-        return (id, app.processIdentifier)
+        return id
     }
 
     func windows() async throws -> [WindowListEntry] {
@@ -326,7 +362,8 @@ private final class SkyLightWindowSystem: WindowMoveSystem {
                   var id: CGWindowID = 0
                   return windowID($0, &id) == .success && id == window.id
               }) else { throw WindowMoveError.staleWindow }
-        try checkWindow(element, allowMinimized: allowMinimized)
+        AXUIElementSetMessagingTimeout(element, 0.5)
+        try Self.checkWindow(element, allowMinimized: allowMinimized)
         return element
     }
 
@@ -372,10 +409,12 @@ private final class SkyLightWindowSystem: WindowMoveSystem {
 
 @MainActor
 extension WindowMoving {
+    func captureFocusedWindowInBackground() async throws -> WindowSelection { try captureFocusedWindow() }
     func setFrame(_ frame: CGRect, of window: WindowSelection) throws { throw WindowMoveError.unavailable }
 }
 
 @MainActor
 extension WindowMoveSystem {
+    func focusedWindowInBackground() async throws -> (id: CGWindowID, processID: pid_t) { try focusedWindow() }
     func setFrame(_ frame: CGRect, of window: WindowSelection) throws { throw WindowMoveError.unavailable }
 }

@@ -28,7 +28,10 @@ final class WindowPickerWindowController {
             panel.level = .floating
             panel.hidesOnDeactivate = false
             panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-            panel.onClose = { [weak self] in self?.loadTask?.cancel() }
+            panel.onClose = { [weak self] in
+                self?.loadTask?.cancel()
+                self?.panel?.releaseContentOnceHidden()
+            }
             self.panel = panel
         }
         if let panel {
@@ -89,6 +92,7 @@ final class WindowPickerWindowController {
     private func dismiss() {
         loadTask?.cancel()
         panel?.orderOut(nil)
+        panel?.releaseContentOnceHidden()
     }
 
     private func activate() {
@@ -102,6 +106,17 @@ final class WindowPickerWindowController {
         dismiss()
         let follow = settingsStore.value.followMovedWindow
         Task { await desktops.moveWindows(request.windows, to: request.destination, follow: follow) }
+    }
+}
+
+extension NSPanel {
+    /// Lets go of a panel's views, which are made again each time it opens.
+    /// Not at once: the button that closed it may still be one of them.
+    func releaseContentOnceHidden() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isVisible else { return }
+            self.contentView = nil
+        }
     }
 }
 

@@ -81,16 +81,6 @@
         }
       }
     },
-    "Appearance": {
-      "localizations": {
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Giao diện"
-          }
-        }
-      }
-    },
     "Application": {
       "localizations": {
         "vi": {
@@ -811,16 +801,6 @@
         }
       }
     },
-    "Name Banner": {
-      "localizations": {
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bảng tên"
-          }
-        }
-      }
-    },
     "Name banner after switching": {
       "localizations": {
         "vi": {
@@ -1367,16 +1347,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lắc lư"
-          }
-        }
-      }
-    },
-    "Switch Effect": {
-      "localizations": {
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hiệu ứng chuyển"
           }
         }
       }
@@ -3717,16 +3687,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Night Shift (mọi màn hình)"
-          }
-        }
-      }
-    },
-    "Brightness and Color": {
-      "localizations": {
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Độ sáng và màu"
           }
         }
       }

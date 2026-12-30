@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Shorten the menu bar's menu from 79 items to 40 (with two screens and four desktops). How things look is chosen in **Settings → Look**, the language moved to **Settings → General**, brightness and color are part of **Screens**, and the previous desktop, undo and show/hide the line moved into **Desktop Actions**. Every shortcut still works.
+- Open the menu without waiting for the app in front to say which window is focused; an app busy with a call could hold the menu back. Submenus are filled when they open, and a screen is only read while the Screens submenu is open.
+- Stop watching the pointer in every app while the line is set to **Only with Shortcut** and is up.
+- Give back the memory of Settings a minute after it closes, and of the command palette and window picker right away. They were kept, and Settings kept updating, until iDesk quit.
 - Fix iDesk freezing when another app stops answering. Looking at open windows (opening the line, the palette, the picker, window rules) waited for every app on the main thread, up to 1.5 seconds per question. It now runs in the background and gives up on an app at its first missed answer.
 - Use much less CPU while the line sways: only what moves is drawn again, all cards move in the same frame, and a gentle sway runs at 15 frames a second.
 - Take the line's see-through panel off the screen while the line is up, and make the name banner's panel as large as the banner instead of the whole screen, so neither is blended over a video call.

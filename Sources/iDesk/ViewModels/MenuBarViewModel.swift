@@ -46,6 +46,8 @@ final class MenuBarViewModel: ObservableObject {
     private let dialogs: DialogPresenting
     private var cancellables: Set<AnyCancellable> = []
     private var windowSelection: Result<WindowSelection, Error> = .failure(WindowMoveError.noWindow)
+    /// Asks the app in front for its window while the menu is already open.
+    private(set) var windowCapture: Task<Result<WindowSelection, Error>, Never>?
 
     init(desktops: DesktopsViewModel, line: DesktopLineViewModel, displays: DisplaysViewModel,
          settingsStore: SettingsStore, dialogs: DialogPresenting, presets: PresetsViewModel? = nil,
@@ -98,18 +100,30 @@ final class MenuBarViewModel: ObservableObject {
 
     // MARK: Menu content
 
-    /// Re-reads the Spaces just before the menu opens.
+    /// Re-reads the Spaces just before the menu opens. The menu never waits
+    /// for another app: a browser busy with a call can take a second to say
+    /// which of its windows is in front.
     func refresh() {
-        windowSelection = desktops.captureWindowForMove()
+        captureWindow()
         desktops.reload()
         displays.refresh()
-        tuning?.refreshNightShift()
         updateTitle()
     }
 
-    /// While the menu is open the screens are read again, so its sliders
-    /// and ticks follow the screen's own buttons.
-    func menuVisibilityChanged(isOpen: Bool) {
+    private func captureWindow() {
+        windowSelection = .failure(WindowMoveError.noWindow)
+        windowCapture?.cancel()
+        windowCapture = Task { [weak self, desktops] in
+            let selection = await desktops.captureWindowInBackground()
+            if !Task.isCancelled { self?.windowSelection = selection }
+            return selection
+        }
+    }
+
+    /// While the Screens submenu is open the screens are read again, so its
+    /// sliders and ticks follow the screen's own buttons.
+    func screensMenuVisibilityChanged(isOpen: Bool) {
+        if isOpen { tuning?.refreshNightShift() }
         tuning?.setWatching(.menu, isOpen)
     }
 
@@ -133,20 +147,23 @@ final class MenuBarViewModel: ObservableObject {
     }
 
     var moveWindowGroup: ChoiceGroup {
-        let selection = windowSelection
+        let capture = windowCapture
         return ChoiceGroup(title: String(localized: "Move Window to Desktop"), choices:
-            desktops.windowMoveDestinations(for: selection).map { space in
+            desktops.windowMoveDestinations(for: windowSelection).map { space in
                 Choice(title: "\(space.number ?? space.position + 1)  \(desktops.name(for: space))",
                        symbol: "macwindow", isSelected: false) { [weak self] in
                     guard let self else { return }
-                    Task { await self.desktops.moveWindow(selection, to: space) }
+                    Task {
+                        let selection = await capture?.value ?? .failure(WindowMoveError.noWindow)
+                        await self.desktops.moveWindow(selection, to: space)
+                    }
                 }
             }
         )
     }
 
-    /// The Screens submenu: what the screens show, and each screen on or
-    /// off. Nil with a single screen.
+    /// The Screens submenu: what the screens show and, when that does not
+    /// cover every choice, each screen on or off. Nil with a single screen.
     var screenGroups: (arrangements: ChoiceGroup, screens: ChoiceGroup, canTurnAllOn: Bool)? {
         guard displays.hasSeveralDisplays, displays.canTurnOff else { return nil }
         let arrangements = ChoiceGroup(
@@ -160,7 +177,7 @@ final class MenuBarViewModel: ObservableObject {
         )
         let screens = ChoiceGroup(
             title: String(localized: "Turn Screens On or Off"),
-            choices: displays.displays.map { display in
+            choices: displays.displays.count < 3 ? [] : displays.displays.map { display in
                 Choice(title: display.name, symbol: display.isBuiltin ? "laptopcomputer" : "display",
                        isSelected: display.isEnabled, isEnabled: displays.canToggle(display)) { [weak self] in
                     self?.displays.setEnabled(display, !display.isEnabled)
@@ -193,54 +210,6 @@ final class MenuBarViewModel: ObservableObject {
     var toggleShortcut: String { settingsStore.value.toggleLineHotkey }
     var nightShiftShortcut: String { settingsStore.value.nightShiftHotkey }
 
-    var choiceGroups: [ChoiceGroup] {
-        let settings = settingsStore.value
-        return [
-            group(String(localized: "Hanging Style"), HangStyle.allCases, selected: settings.hangStyle, keyPath: \.hangStyle,
-                  title: \.title, symbol: \.symbol),
-            group(String(localized: "Sway"), SwayStyle.allCases, selected: settings.sway, keyPath: \.sway, title: \.title),
-            group(String(localized: "Switch Effect"), SwitchEffect.allCases, selected: settings.switchEffect, keyPath: \.switchEffect,
-                  title: \.title),
-            group(String(localized: "Particles"), ParticleStyle.allCases, selected: settings.particles, keyPath: \.particles,
-                  title: \.title),
-            group(String(localized: "Name Banner"), NameBannerStyle.allCases, selected: settings.banner, keyPath: \.banner,
-                  title: \.title),
-            group(String(localized: "Desktop Line"), LineVisibility.allCases, selected: settings.visibility, keyPath: \.visibility,
-                  title: \.title)
-        ]
-    }
-
-    var languageGroup: ChoiceGroup {
-        let saved = AppLanguage.saved()
-        return ChoiceGroup(
-            title: String(localized: "Language"),
-            choices: AppLanguage.allCases.map { language in
-                Choice(title: language.title, symbol: nil, isSelected: language == saved) { [weak self] in
-                    self?.setLanguage(language)
-                }
-            }
-        )
-    }
-
-    private func group<Option: Equatable>(
-        _ title: String,
-        _ options: [Option],
-        selected: Option,
-        keyPath: WritableKeyPath<AppSettings, Option>,
-        title optionTitle: KeyPath<Option, String>,
-        symbol: KeyPath<Option, String>? = nil
-    ) -> ChoiceGroup {
-        ChoiceGroup(title: title, choices: options.map { option in
-            Choice(
-                title: option[keyPath: optionTitle],
-                symbol: symbol.map { option[keyPath: $0] },
-                isSelected: option == selected
-            ) { [weak self] in
-                self?.settingsStore.value[keyPath: keyPath] = option
-            }
-        })
-    }
-
     // MARK: Intents
 
     func go(to space: DesktopSpace) {
@@ -269,11 +238,5 @@ final class MenuBarViewModel: ObservableObject {
 
     func allowSwitching() {
         desktops.requestSwitchingPermission()
-    }
-
-    func setLanguage(_ language: AppLanguage) {
-        guard language != AppLanguage.saved() else { return }
-        AppLanguage.save(language)
-        if dialogs.confirmLanguageRestart() { AppRelauncher.relaunch() }
     }
 }

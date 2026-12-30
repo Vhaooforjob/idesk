@@ -530,6 +530,11 @@ private struct GeneralTab: View {
 
     var body: some View {
         Form {
+            Section {
+                Picker("Language", selection: Binding(get: { viewModel.language }, set: { viewModel.setLanguage($0) })) {
+                    ForEach(AppLanguage.allCases) { Text($0.title).tag($0) }
+                }
+            }
             Section("Desktop Line") {
                 Picker("Desktop layout", selection: $viewModel.settings.lineLayout) {
                     ForEach(DesktopLineLayout.allCases) { Text($0.title).tag($0) }

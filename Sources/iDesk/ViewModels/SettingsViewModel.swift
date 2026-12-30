@@ -31,6 +31,7 @@ final class SettingsViewModel: ObservableObject {
     @Published private(set) var canCapture = PermissionService.canCapturePreviews
     @Published private(set) var launchAtLogin = LaunchAtLoginService.isEnabled
     @Published private(set) var launchError: String?
+    @Published private(set) var language = AppLanguage.saved()
 
     /// The line drawn at the top of the Look tab.
     let preview: DesktopLineViewModel
@@ -49,10 +50,12 @@ final class SettingsViewModel: ObservableObject {
 
     private let settingsStore: SettingsStore
     private let desktops: DesktopsViewModel
+    private let dialogs: DialogPresenting?
     private var cancellables: Set<AnyCancellable> = []
 
-    init(settingsStore: SettingsStore, desktops: DesktopsViewModel, screens: DisplaysViewModel, hotkeys: HotkeyService? = nil, presets: PresetsViewModel? = nil, windowRules: WindowRuleService? = nil, contextPresets: ContextPresetService? = nil, updates: UpdateService? = nil, tuning: ScreenTuningViewModel? = nil) {
+    init(settingsStore: SettingsStore, desktops: DesktopsViewModel, screens: DisplaysViewModel, hotkeys: HotkeyService? = nil, presets: PresetsViewModel? = nil, windowRules: WindowRuleService? = nil, contextPresets: ContextPresetService? = nil, updates: UpdateService? = nil, tuning: ScreenTuningViewModel? = nil, dialogs: DialogPresenting? = nil) {
         self.tuning = tuning
+        self.dialogs = dialogs
         self.contextPresets = contextPresets
         self.updates = updates ?? UpdateService()
         self.settingsStore = settingsStore
@@ -173,6 +176,14 @@ final class SettingsViewModel: ObservableObject {
     func allowPreviews() {
         if !PermissionService.requestCapturePreviews() { PermissionService.openScreenRecordingSettings() }
         refreshPermissions()
+    }
+
+    /// The new language shows after iDesk opens again.
+    func setLanguage(_ new: AppLanguage) {
+        guard new != language else { return }
+        AppLanguage.save(new)
+        language = new
+        if dialogs?.confirmLanguageRestart() == true { AppRelauncher.relaunch() }
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {

@@ -99,4 +99,106 @@ final class PerformanceTests: XCTestCase {
         XCTAssertEqual(scans, 1)
         observer.stop()
     }
+
+    func testSettingsIsLetGoAfterItCloses() async throws {
+        weak var released: SettingsViewModel?
+        let controller = SettingsWindowController(keptAfterClosing: .milliseconds(100)) { [unowned self] in
+            let model = self.makeSettings().1
+            released = model
+            return model
+        }
+        let closing = Notification(name: NSWindow.willCloseNotification)
+        controller.load()
+        controller.windowWillClose(closing)
+        controller.load()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertTrue(controller.isLoaded, "opened again in time, so it stays")
+        XCTAssertNotNil(released)
+        controller.windowWillClose(closing)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertFalse(controller.isLoaded)
+        XCTAssertNil(released)
+    }
+
+    // MARK: Menu
+
+    /// An app in front that takes its time to answer, like a browser in a call.
+    private final class SlowMover: WindowMoving {
+        var asksInBackground = 0
+        func availableWindows() async throws -> [WindowCandidate] { [] }
+        func captureFocusedWindow() throws -> WindowSelection {
+            XCTFail("Opening the menu must not wait for the app in front")
+            throw WindowMoveError.noWindow
+        }
+        func captureFocusedWindowInBackground() async throws -> WindowSelection {
+            asksInBackground += 1
+            try await Task.sleep(for: .milliseconds(150))
+            return WindowSelection(id: 7, processID: 1, sourceSpaceID: 1)
+        }
+        func move(_ window: WindowSelection, to destination: DesktopSpace) async throws {}
+        func focus(_ window: WindowSelection) throws {}
+    }
+
+    private func makeMenu(mover: WindowMoving) -> (MenuBarController, MenuBarViewModel) {
+        let spaces = (1...3).map {
+            DesktopSpace(id: "S\($0)", managedID: $0, displayID: "A", kind: .desktop, position: $0 - 1, number: $0, ownerName: nil, isCurrent: $0 == 1)
+        }
+        let store = SettingsStore(fileURL: folder.appendingPathComponent("settings.json"))
+        let service = SpaceService(read: { spaces })
+        service.reload()
+        let dialogs = FakeDialogs()
+        let desktops = DesktopsViewModel(spaceService: service, thumbnailStore: ThumbnailStore(folder: folder.appendingPathComponent("t")),
+                                         settingsStore: store, switcher: SpaceSwitcher(spaces: service),
+                                         desktopManager: FakeDesktopManager(), dialogs: dialogs, windowMover: mover)
+        let model = MenuBarViewModel(desktops: desktops, line: DesktopLineViewModel(desktops: desktops),
+                                     displays: DisplaysViewModel(service: FakeDisplayService(), dialogs: dialogs),
+                                     settingsStore: store, dialogs: dialogs)
+        return (MenuBarController(viewModel: model, openSettings: {}, openWindowPicker: {}, openDesktopSearch: {}), model)
+    }
+
+    func testTheMenuOpensWithoutWaitingForTheAppInFront() async {
+        let mover = SlowMover()
+        let (controller, model) = makeMenu(mover: mover)
+        let menu = NSMenu()
+        controller.menuNeedsUpdate(menu)
+        XCTAssertGreaterThan(menu.numberOfItems, 0)
+        _ = await model.windowCapture?.value
+        XCTAssertEqual(mover.asksInBackground, 1)
+        XCTAssertEqual(model.moveWindowGroup.choices.count, 2)
+    }
+
+    func testSubmenusAreEmptyUntilTheyOpen() {
+        let (controller, _) = makeMenu(mover: SlowMover())
+        let menu = NSMenu()
+        controller.menuNeedsUpdate(menu)
+        let submenus = menu.items.compactMap(\.submenu)
+        XCTAssertGreaterThanOrEqual(submenus.count, 2)
+        XCTAssertLessThanOrEqual(submenus.count, 3)
+        for submenu in submenus {
+            XCTAssertEqual(submenu.numberOfItems, 0)
+            submenu.delegate?.menuNeedsUpdate?(submenu)
+            let filled = submenu.numberOfItems
+            XCTAssertGreaterThan(filled, 0)
+            submenu.delegate?.menuNeedsUpdate?(submenu)
+            XCTAssertEqual(submenu.numberOfItems, filled, "opening it again must not repeat its rows")
+        }
+    }
+
+    func testThePointerIsOnlyWatchedWhenItCanMoveTheLine() async throws {
+        let (store, _, _) = makeSettings()
+        store.value.visibility = .hidden
+        let service = SpaceService(read: { [] })
+        let desktops = DesktopsViewModel(spaceService: service, thumbnailStore: ThumbnailStore(folder: folder.appendingPathComponent("t")),
+                                         settingsStore: store, switcher: SpaceSwitcher(spaces: service),
+                                         desktopManager: FakeDesktopManager(), dialogs: FakeDialogs())
+        let controller = DesktopLineWindowController(viewModel: DesktopLineViewModel(desktops: desktops))
+        controller.start()
+        XCTAssertFalse(controller.isWatchingPointer)
+        store.value.visibility = .onHover
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(controller.isWatchingPointer)
+        store.value.visibility = .hidden
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(controller.isWatchingPointer)
+    }
 }

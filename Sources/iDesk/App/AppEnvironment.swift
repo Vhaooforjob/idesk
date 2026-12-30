@@ -63,7 +63,7 @@ final class AppEnvironment {
     }
 
     func makeSettingsViewModel() -> SettingsViewModel {
-        SettingsViewModel(settingsStore: settingsStore, desktops: desktops, screens: displays, hotkeys: hotkeys, presets: presets, windowRules: windowRules, contextPresets: contextPresets, updates: updates, tuning: screenTuning)
+        SettingsViewModel(settingsStore: settingsStore, desktops: desktops, screens: displays, hotkeys: hotkeys, presets: presets, windowRules: windowRules, contextPresets: contextPresets, updates: updates, tuning: screenTuning, dialogs: dialogs)
     }
 
     func start() {

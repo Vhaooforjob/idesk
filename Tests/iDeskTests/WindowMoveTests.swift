@@ -438,12 +438,13 @@ final class WindowMoveViewModelTests: XCTestCase {
         XCTAssertNotEqual(presets.presets[0].session?.windows[0].id, presets.presets[1].session?.windows[0].id)
     }
 
-    func testMenuListsNamedDestinations() {
+    func testMenuListsNamedDestinations() async {
         settings.value.setName("Work", for: desktop(2))
         let menu = MenuBarViewModel(desktops: viewModel, line: DesktopLineViewModel(desktops: viewModel),
             displays: DisplaysViewModel(service: FakeDisplayService(), dialogs: dialogs),
             settingsStore: settings, dialogs: dialogs)
         menu.refresh()
+        _ = await menu.windowCapture?.value
         XCTAssertEqual(menu.moveWindowGroup.choices.map(\.title), ["2  Work"])
     }
 }

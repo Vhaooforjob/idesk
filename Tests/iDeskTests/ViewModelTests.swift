@@ -366,17 +366,12 @@ final class ViewModelTests: XCTestCase {
         XCTAssertEqual(MenuBarViewModel.title(for: nil, settings: settings), "")
     }
 
-    func testMenuListsDesktopsPerDisplayAndChangesSettings() {
+    func testMenuListsDesktopsPerDisplay() {
         let desktops = makeDesktops([Self.space(1, display: "A", current: true), Self.space(2, display: "B")])
         let menu = MenuBarViewModel(desktops: desktops, line: DesktopLineViewModel(desktops: desktops),
                                     displays: makeDisplays(), settingsStore: settingsStore, dialogs: dialogs)
         XCTAssertEqual(menu.sections.map(\.title), ["Display 1", "Display 2"])
         XCTAssertEqual(menu.sections.flatMap(\.entries).map(\.title), ["1  Desktop 1", "2  Desktop 2"])
-
-        let styles = menu.choiceGroups[0]
-        XCTAssertEqual(styles.choices.filter(\.isSelected).map(\.title), [HangStyle.clothesline.title])
-        styles.choices[HangStyle.allCases.firstIndex(of: .rail)!].select()
-        XCTAssertEqual(settingsStore.value.hangStyle, .rail)
     }
 
     // MARK: SettingsViewModel
